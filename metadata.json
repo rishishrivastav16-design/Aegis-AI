@@ -1,0 +1,6 @@
+{
+  "name": "RipptiAI - High-Speed Linux AI Suite & App",
+  "description": "Ultra-fast, Linux-native AI assistant and mobile app with streaming intelligence, terminal toolkit, Telegram bridge, and real-time speed metrics.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

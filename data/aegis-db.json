@@ -1,0 +1,20 @@
+{
+  "updatedAt": "2026-11-28T06:29:02.976Z",
+  "clients": [
+    {
+      "clientId": "aegis-1795846430138-zm7di3cp",
+      "preferences": {
+        "activeMode": "audit",
+        "isSecurityMode": false,
+        "isIncognito": false
+      },
+      "tokenAccount": {
+        "tokensRemaining": 242,
+        "maxDailyTokens": 250,
+        "lastResetDate": "2026-11-28"
+      },
+      "sessions": [],
+      "updatedAt": "2026-11-28T06:15:38.687Z"
+    }
+  ]
+}

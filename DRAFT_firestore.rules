@@ -1,0 +1,335 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global safety net: deny all access unless explicitly matched below
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Reusable Security Primitives ---
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isBootstrappedOwner() {
+      return isVerified() &&
+        request.auth.token.email in ['jshandicraftss@gmail.com', 'rishishrivastav23@gmail.com'];
+    }
+
+    function isAdmin() {
+      return isBootstrappedOwner() ||
+        (isVerified() && exists(/databases/$(database)/documents/admins/$(request.auth.uid)));
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidEmail(email) {
+      return email is string && email.size() >= 3 && email.size() <= 254;
+    }
+
+    function isValidDateString(dateStr) {
+      return dateStr is string && dateStr.size() == 10 && dateStr.matches('^\\d{4}-\\d{2}-\\d{2}$');
+    }
+
+    function todayUtcString() {
+      return string(request.time.year()) + '-' +
+        (request.time.month() < 10 ? '0' + string(request.time.month()) : string(request.time.month())) + '-' +
+        (request.time.day() < 10 ? '0' + string(request.time.day()) : string(request.time.day()));
+    }
+
+    // --- Validation Blueprints (Anti-Update-Gap) ---
+
+    function isValidUserAccount(data) {
+      return data.keys().hasAll([
+          'uid', 'email', 'name', 'role', 'tokensRemaining',
+          'maxDailyTokens', 'lastResetDate', 'isBanned', 'platform',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'uid', 'email', 'name', 'role', 'tokensRemaining',
+          'maxDailyTokens', 'lastResetDate', 'isBanned', 'platform',
+          'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.uid) &&
+        isValidEmail(data.email) &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 100 &&
+        data.role in ['user', 'admin', 'owner'] &&
+        data.tokensRemaining is number && data.tokensRemaining >= 0 && data.tokensRemaining <= 250 &&
+        data.maxDailyTokens is number && data.maxDailyTokens == 250 &&
+        isValidDateString(data.lastResetDate) &&
+        data.isBanned is bool &&
+        data.platform in ['web', 'telegram'] &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidChatSessionDoc(data) {
+      return data.keys().hasAll(['id', 'userId', 'title', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'userId', 'title', 'systemInstruction', 'createdAt', 'updatedAt']) &&
+        isValidId(data.id) &&
+        isValidId(data.userId) &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 120 &&
+        (!('systemInstruction' in data) || (data.systemInstruction is string && data.systemInstruction.size() <= 4000)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidChatMessageDoc(data) {
+      return data.keys().hasAll(['id', 'userId', 'sessionId', 'role', 'content', 'createdAt']) &&
+        data.keys().hasOnly([
+          'id', 'userId', 'sessionId', 'role', 'content',
+          'tokensCost', 'mediaType', 'mediaUrl', 'mediaPrompt',
+          'isSecurityAudit', 'createdAt'
+        ]) &&
+        isValidId(data.id) &&
+        isValidId(data.userId) &&
+        isValidId(data.sessionId) &&
+        data.role in ['user', 'assistant'] &&
+        data.content is string && data.content.size() <= 50000 &&
+        (!('tokensCost' in data) || (data.tokensCost is number && data.tokensCost >= 0 && data.tokensCost <= 50)) &&
+        (!('mediaType' in data) || data.mediaType in ['image', 'video', 'none']) &&
+        (!('mediaUrl' in data) || (data.mediaUrl is string && data.mediaUrl.size() <= 2000)) &&
+        (!('mediaPrompt' in data) || (data.mediaPrompt is string && data.mediaPrompt.size() <= 1000)) &&
+        (!('isSecurityAudit' in data) || data.isSecurityAudit is bool) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidMediaCreationDoc(data) {
+      return data.keys().hasAll(['id', 'userId', 'type', 'prompt', 'url', 'tokensCost', 'createdAt']) &&
+        data.keys().hasOnly([
+          'id', 'userId', 'type', 'prompt', 'url',
+          'thumbnailUrl', 'tokensCost', 'createdAt'
+        ]) &&
+        isValidId(data.id) &&
+        isValidId(data.userId) &&
+        data.type in ['image', 'video'] &&
+        data.prompt is string && data.prompt.size() >= 1 && data.prompt.size() <= 1000 &&
+        data.url is string && data.url.size() >= 1 && data.url.size() <= 2000 &&
+        (!('thumbnailUrl' in data) || (data.thumbnailUrl is string && data.thumbnailUrl.size() <= 2000)) &&
+        data.tokensCost is number && data.tokensCost >= 0 && data.tokensCost <= 50 &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidAdminRegistryDoc(data) {
+      return data.keys().hasAll(['uid', 'email', 'grantedAt']) &&
+        data.keys().hasOnly(['uid', 'email', 'grantedAt']) &&
+        isValidId(data.uid) &&
+        isValidEmail(data.email) &&
+        data.grantedAt is timestamp;
+    }
+
+    // --- Collection Rules ---
+
+    // 1. Admin Registry (/admins/{userId})
+    match /admins/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isBootstrappedOwner() && isValidId(existing().uid);
+      allow create: if isValidId(userId) &&
+        isAdmin() &&
+        isValidAdminRegistryDoc(incoming()) &&
+        incoming().uid == userId &&
+        incoming().grantedAt == request.time;
+      allow update: if isValidId(userId) &&
+        isAdmin() &&
+        isValidAdminRegistryDoc(incoming()) &&
+        incoming().uid == existing().uid &&
+        incoming().grantedAt == existing().grantedAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['email']);
+      allow delete: if isValidId(userId) && isAdmin() && userId != request.auth.uid;
+    }
+
+    // 2. User Profiles (/users/{userId})
+    match /users/{userId} {
+      // PII isolated: only owner or admin can read
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      // No DB lookups inside allow list (O(1) cost guard)
+      allow list: if isBootstrappedOwner() && existing().uid is string;
+
+      allow create: if isValidId(userId) &&
+        isVerified() &&
+        isValidUserAccount(incoming()) &&
+        incoming().uid == userId &&
+        incoming().uid == request.auth.uid &&
+        incoming().email == request.auth.token.email &&
+        incoming().lastResetDate == todayUtcString() &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        incoming().isBanned == false &&
+        incoming().tokensRemaining == 250 &&
+        (
+          (incoming().role == 'user') ||
+          (isBootstrappedOwner() && incoming().role == 'owner')
+        );
+
+      allow update: if isValidId(userId) &&
+        isVerified() &&
+        isValidUserAccount(incoming()) &&
+        incoming().uid == existing().uid &&
+        incoming().email == existing().email &&
+        incoming().platform == existing().platform &&
+        incoming().maxDailyTokens == existing().maxDailyTokens &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          // Tier 1: Admin/Owner user management actions
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
+            'tokensRemaining', 'isBanned', 'role', 'name', 'lastResetDate', 'updatedAt'
+          ])) ||
+          // Tier 2a: Account owner updating display name
+          (isOwner(userId) &&
+            existing().isBanned == false &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['name', 'updatedAt'])) ||
+          // Tier 2b: Account owner consuming tokens or performing server-verified UTC day reset
+          (isOwner(userId) &&
+            existing().isBanned == false &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['tokensRemaining', 'lastResetDate', 'updatedAt']) &&
+            (
+              (incoming().lastResetDate == existing().lastResetDate &&
+               incoming().tokensRemaining <= existing().tokensRemaining) ||
+              (existing().lastResetDate != todayUtcString() &&
+               incoming().lastResetDate == todayUtcString() &&
+               incoming().tokensRemaining == 250)
+            ))
+        );
+
+      allow delete: if isValidId(userId) && isAdmin() && existing().role != 'owner';
+
+      // 3. Chat Sessions (/users/{userId}/sessions/{sessionId})
+      match /sessions/{sessionId} {
+        function parentUserActive() {
+          return exists(/databases/$(database)/documents/users/$(userId)) &&
+            get(/databases/$(database)/documents/users/$(userId)).data.uid == request.auth.uid &&
+            get(/databases/$(database)/documents/users/$(userId)).data.isBanned == false;
+        }
+
+        allow get: if isValidId(userId) && isValidId(sessionId) &&
+          isVerified() && (isOwner(userId) || isAdmin());
+        allow list: if isVerified() &&
+          (existing().userId == request.auth.uid || isBootstrappedOwner());
+
+        allow create: if isValidId(userId) && isValidId(sessionId) &&
+          isVerified() &&
+          isValidChatSessionDoc(incoming()) &&
+          incoming().id == sessionId &&
+          incoming().userId == userId &&
+          incoming().userId == request.auth.uid &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          parentUserActive();
+
+        allow update: if isValidId(userId) && isValidId(sessionId) &&
+          isVerified() &&
+          isValidChatSessionDoc(incoming()) &&
+          incoming().id == existing().id &&
+          incoming().userId == existing().userId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          (
+            isAdmin() ||
+            (isOwner(userId) &&
+              parentUserActive() &&
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'title', 'systemInstruction', 'updatedAt'
+              ]))
+          );
+
+        allow delete: if isValidId(userId) && isValidId(sessionId) &&
+          isVerified() && (isAdmin() || (isOwner(userId) && parentUserActive()));
+
+        // 4. Chat Messages (/users/{userId}/sessions/{sessionId}/messages/{messageId})
+        match /messages/{messageId} {
+          function parentSessionOwned() {
+            return exists(/databases/$(database)/documents/users/$(userId)) &&
+              exists(/databases/$(database)/documents/users/$(userId)/sessions/$(sessionId)) &&
+              get(/databases/$(database)/documents/users/$(userId)/sessions/$(sessionId)).data.userId == request.auth.uid &&
+              get(/databases/$(database)/documents/users/$(userId)).data.isBanned == false;
+          }
+
+          allow get: if isValidId(userId) && isValidId(sessionId) && isValidId(messageId) &&
+            isVerified() && (isOwner(userId) || isAdmin());
+          allow list: if isVerified() &&
+            (existing().userId == request.auth.uid || isBootstrappedOwner());
+
+          allow create: if isValidId(userId) && isValidId(sessionId) && isValidId(messageId) &&
+            isVerified() &&
+            isValidChatMessageDoc(incoming()) &&
+            incoming().id == messageId &&
+            incoming().userId == userId &&
+            incoming().userId == request.auth.uid &&
+            incoming().sessionId == sessionId &&
+            incoming().createdAt == request.time &&
+            parentSessionOwned();
+
+          allow update: if isValidId(userId) && isValidId(sessionId) && isValidId(messageId) &&
+            isVerified() &&
+            isValidChatMessageDoc(incoming()) &&
+            incoming().id == existing().id &&
+            incoming().userId == existing().userId &&
+            incoming().sessionId == existing().sessionId &&
+            incoming().role == existing().role &&
+            incoming().createdAt == existing().createdAt &&
+            (
+              isAdmin() ||
+              (isOwner(userId) &&
+                parentSessionOwned() &&
+                incoming().diff(existing()).affectedKeys().hasOnly([
+                  'content', 'tokensCost', 'mediaType', 'mediaUrl', 'mediaPrompt', 'isSecurityAudit'
+                ]))
+            );
+
+          allow delete: if isValidId(userId) && isValidId(sessionId) && isValidId(messageId) &&
+            isVerified() && (isAdmin() || (isOwner(userId) && parentSessionOwned()));
+        }
+      }
+
+      // 5. Generated Media Gallery (/users/{userId}/creations/{creationId})
+      match /creations/{creationId} {
+        function parentUserActiveForCreation() {
+          return exists(/databases/$(database)/documents/users/$(userId)) &&
+            get(/databases/$(database)/documents/users/$(userId)).data.uid == request.auth.uid &&
+            get(/databases/$(database)/documents/users/$(userId)).data.isBanned == false;
+        }
+
+        allow get: if isValidId(userId) && isValidId(creationId) &&
+          isVerified() && (isOwner(userId) || isAdmin());
+        allow list: if isVerified() &&
+          (existing().userId == request.auth.uid || isBootstrappedOwner());
+
+        allow create: if isValidId(userId) && isValidId(creationId) &&
+          isVerified() &&
+          isValidMediaCreationDoc(incoming()) &&
+          incoming().id == creationId &&
+          incoming().userId == userId &&
+          incoming().userId == request.auth.uid &&
+          incoming().createdAt == request.time &&
+          parentUserActiveForCreation();
+
+        allow update: if false;
+
+        allow delete: if isValidId(userId) && isValidId(creationId) &&
+          isVerified() && (isAdmin() || (isOwner(userId) && parentUserActiveForCreation()));
+      }
+    }
+  }
+}
